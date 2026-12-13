@@ -3,6 +3,7 @@
 Nothing in this file knows about HTTP. It raises the errors below,
 and main.py turns them into HTTP status codes.
 """
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -310,3 +311,104 @@ def submit_version(conn, user_id, version_id):
         # Rule 4: freeze the path as it is right now.
         copy_path_to_version(conn, version_id)
     return version_summary(conn, version_id)
+
+
+
+# ---------- Decisions ----------
+
+def record_decision(conn, user_id, version_id, stage, decision, reason=None):
+    """An approver approves or returns one version at one stage.
+
+    Returns (result, is_repeat). is_repeat is True when this exact decision
+    was already recorded (double-click or automatic retry): nothing is saved twice.
+    """
+    reason = clean_text(reason)
+    if decision not in ("approve", "return"):
+        raise Invalid("Decision must be 'approve' or 'return'")
+    if decision == "return" and reason is None:
+        raise Invalid("A return needs a written reason")  # rule 2
+
+    with write_transaction(conn):
+        get_user(conn, user_id)
+        version = get_version(conn, version_id)
+
+        # Repeated request? Same person, same stage, same decision -> answer, change nothing.
+        existing = conn.execute(
+            "SELECT * FROM decisions WHERE version_id = ? AND stage = ?", (version_id, stage)
+        ).fetchone()
+        if existing is not None:
+            if (existing["decided_by"] == user_id and existing["decision"] == decision
+                    and existing["reason"] == reason):
+                return decision_result(conn, existing["id"]), True
+            raise Conflict(f"Stage {stage} of this version has already been decided")
+
+        # Stale: the version is no longer in approval (returned, approved or superseded).
+        if version["status"] != "in_approval":
+            raise Conflict(f"Version is {version['status']}; it no longer accepts decisions")
+
+        stage_row = conn.execute(
+            "SELECT * FROM version_stages WHERE version_id = ? AND position = ?",
+            (version_id, stage),
+        ).fetchone()
+        if stage_row is None:
+            raise NotFound(f"Stage {stage} is not part of this version's approval path")
+
+        # Wrong person: only the approver assigned to that stage (in the frozen path).
+        if stage_row["approver_id"] != user_id:
+            raise Forbidden(f"You are not the approver of stage {stage}")
+        # Rule 7, checked again here as a second line of defence.
+        if version["author_id"] == user_id:
+            raise Forbidden("You cannot decide on a version you authored")
+
+        # Out of order (rule 1), with our one exception: an early RETURN
+        # on a stage configured to allow it (Cedar's legal review).
+        waiting = current_stage(conn, version_id)
+        if stage != waiting["position"]:
+            early_return_ok = decision == "return" and bool(stage_row["allows_early_return"])
+            if not early_return_ok:
+                raise Conflict(
+                    f"Out of order: this version is waiting at stage {waiting['position']}"
+                )
+
+        timestamp = now()
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO decisions (version_id, stage, decision, reason, decided_by, decided_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (version_id, stage, decision, reason, user_id, timestamp),
+            )
+        except sqlite3.IntegrityError:
+            # Safety net: UNIQUE(version_id, stage) refused a second decision.
+            raise Conflict(f"Stage {stage} of this version has already been decided")
+
+        if decision == "return":
+            # Rule 2: a returned version is closed.
+            conn.execute(
+                "UPDATE versions SET status = 'returned', closed_at = ? WHERE id = ?",
+                (timestamp, version_id),
+            )
+        elif current_stage(conn, version_id) is None:
+            # Rule 3: the last stage approved -> Approved and locked.
+            conn.execute(
+                "UPDATE versions SET status = 'approved', closed_at = ? WHERE id = ?",
+                (timestamp, version_id),
+            )
+        decision_id = cursor.lastrowid
+    return decision_result(conn, decision_id), False
+
+
+def decision_result(conn, decision_id):
+    d = conn.execute("SELECT * FROM decisions WHERE id = ?", (decision_id,)).fetchone()
+    v = conn.execute("SELECT status FROM versions WHERE id = ?", (d["version_id"],)).fetchone()
+    return {
+        "decision_id": d["id"],
+        "version_id": d["version_id"],
+        "stage": d["stage"],
+        "decision": d["decision"],
+        "reason": d["reason"],
+        "decided_by": d["decided_by"],
+        "decided_at": d["decided_at"],
+        "version_status": v["status"],
+    }    

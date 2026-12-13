@@ -3,7 +3,8 @@
 Start the server from the project folder with:   uvicorn app.main:app --reload
 Then open http://127.0.0.1:8000/docs in a browser.
 """
-from fastapi import Depends, FastAPI, Header, Request
+from typing import Literal, Optional
+from fastapi import Depends, FastAPI, Header, Request, Response
 from pydantic import BaseModel
 from fastapi.responses import JSONResponse
 
@@ -34,7 +35,14 @@ def handle_service_error(request: Request, exc: service.ServiceError):
 # before our code runs. A malformed body gets 422 automatically.
 
 class DraftIn(BaseModel):
-    content: str    
+    content: str  
+
+
+
+class DecisionIn(BaseModel):
+    stage: int
+    decision: Literal["approve", "return"]
+    reason: Optional[str] = None  
 
 
 @app.get("/reports/{report_id}")
@@ -65,3 +73,16 @@ def submit_version(version_id: int,
                    user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
     """Send a draft into approval at stage 1."""
     return service.submit_version(conn, user_id, version_id)
+
+
+
+@app.post("/versions/{version_id}/decisions", status_code=201)
+def record_decision(version_id: int, body: DecisionIn, response: Response,
+                    user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
+    """Approve or return one stage. A repeat of the same decision returns 200 and saves nothing."""
+    result, is_repeat = service.record_decision(
+        conn, user_id, version_id, body.stage, body.decision, body.reason
+    )
+    if is_repeat:
+        response.status_code = 200
+    return result

@@ -1,0 +1,13 @@
+# Private Python toolbox (reviewers rebuild it from requirements.txt)
+.venv/
+
+# Files Python and pytest generate automatically
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# The database file (recreated by the seed command, never committed)
+*.db
+
+# Hidden macOS folder settings
+.DS_Store

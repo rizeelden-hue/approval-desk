@@ -3,7 +3,7 @@
 Start the server from the project folder with:   uvicorn app.main:app --reload
 Then open http://127.0.0.1:8000/docs in a browser.
 """
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from fastapi import Depends, FastAPI, Header, Request, Response
 from pydantic import BaseModel
 from fastapi.responses import JSONResponse
@@ -43,6 +43,17 @@ class DecisionIn(BaseModel):
     stage: int
     decision: Literal["approve", "return"]
     reason: Optional[str] = None  
+
+
+
+class StageIn(BaseModel):
+    name: str
+    approver_id: int
+    allows_early_return: bool = False
+
+
+class PathIn(BaseModel):
+    stages: List[StageIn]    
 
 
 @app.get("/reports/{report_id}")
@@ -86,3 +97,19 @@ def record_decision(version_id: int, body: DecisionIn, response: Response,
     if is_repeat:
         response.status_code = 200
     return result
+
+
+
+
+@app.get("/clients/{client_id}/approval-path")
+def read_path(client_id: int, conn=Depends(get_conn)):
+    """A client's current approval path."""
+    return service.get_path(conn, client_id)
+
+
+@app.put("/clients/{client_id}/approval-path")
+def change_path(client_id: int, body: PathIn,
+                user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
+    """Replace a client's approval path (admin only). Submitted versions are unaffected."""
+    stages = [s.model_dump() for s in body.stages]
+    return service.change_path(conn, user_id, client_id, stages)    

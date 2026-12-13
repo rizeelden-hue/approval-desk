@@ -412,3 +412,69 @@ def decision_result(conn, decision_id):
         "decided_at": d["decided_at"],
         "version_status": v["status"],
     }    
+
+
+
+
+# ---------- Approval paths ----------
+
+def get_path(conn, client_id):
+    if conn.execute("SELECT 1 FROM clients WHERE id = ?", (client_id,)).fetchone() is None:
+        raise NotFound(f"Client {client_id} does not exist")
+    rows = conn.execute(
+        """
+        SELECT ps.position, ps.name, ps.approver_id, u.name AS approver, ps.allows_early_return
+        FROM path_stages ps JOIN users u ON u.id = ps.approver_id
+        WHERE ps.client_id = ?
+        ORDER BY ps.position
+        """,
+        (client_id,),
+    ).fetchall()
+    return {
+        "client_id": client_id,
+        "stages": [
+            {
+                "stage": r["position"],
+                "name": r["name"],
+                "approver_id": r["approver_id"],
+                "approver": r["approver"],
+                "allows_early_return": bool(r["allows_early_return"]),
+            }
+            for r in rows
+        ],
+    }
+
+
+def change_path(conn, user_id, client_id, stages):
+    """An admin replaces a client's approval path.
+
+    stages: list of dicts with name, approver_id, allows_early_return.
+    Versions already submitted keep their frozen copy (rule 4), so they are unaffected.
+    """
+    if not stages:
+        raise Invalid("A path needs at least one stage")
+    for s in stages:
+        if clean_text(s["name"]) is None:
+            raise Invalid("Every stage needs a name")
+
+    with write_transaction(conn):
+        get_user(conn, user_id)
+        if not has_role(conn, user_id, "admin"):
+            raise Forbidden("Only an administrator can change approval paths")
+        if conn.execute("SELECT 1 FROM clients WHERE id = ?", (client_id,)).fetchone() is None:
+            raise NotFound(f"Client {client_id} does not exist")
+        for s in stages:
+            if conn.execute("SELECT 1 FROM users WHERE id = ?", (s["approver_id"],)).fetchone() is None:
+                raise Invalid(f"Approver {s['approver_id']} does not exist")
+
+        conn.execute("DELETE FROM path_stages WHERE client_id = ?", (client_id,))
+        for position, s in enumerate(stages, start=1):
+            conn.execute(
+                """
+                INSERT INTO path_stages (client_id, position, name, approver_id, allows_early_return)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (client_id, position, clean_text(s["name"]), s["approver_id"],
+                 1 if s.get("allows_early_return") else 0),
+            )
+    return get_path(conn, client_id)    

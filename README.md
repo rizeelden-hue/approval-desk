@@ -113,5 +113,18 @@ tests/
   conftest.py  test setup (fresh database per test)
   test_rules.py
 ```
+analysis/
+  approval_history.csv   data provided with the brief
+  analysis.py            Part 2 code
+  FINDINGS.md            Part 2 written answer
+DECISIONS.md             decision log
 
-The decision log and the Part 2 analysis are described in their own files.
+## Other documents
+
+- [`DECISIONS.md`](DECISIONS.md): decision log (stack, gaps and conflicts, concurrency, scope, known issues, AI usage)
+- [`analysis/FINDINGS.md`](analysis/FINDINGS.md): Part 2 written answer (one page)
+- `analysis/analysis.py`: Part 2 code. Reproduce every number with:
+
+```bash
+python analysis/analysis.py
+```

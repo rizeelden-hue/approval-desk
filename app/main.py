@@ -3,7 +3,8 @@
 Start the server from the project folder with:   uvicorn app.main:app --reload
 Then open http://127.0.0.1:8000/docs in a browser.
 """
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Header, Request
+from pydantic import BaseModel
 from fastapi.responses import JSONResponse
 
 from app import service
@@ -27,7 +28,32 @@ def handle_service_error(request: Request, exc: service.ServiceError):
     return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
 
+
+# ---------- Request bodies ----------
+# Pydantic checks the shape of each request (types, required fields)
+# before our code runs. A malformed body gets 422 automatically.
+
+class DraftIn(BaseModel):
+    content: str    
+
+
 @app.get("/reports/{report_id}")
 def read_report(report_id: int, conn=Depends(get_conn)):
     """Current status and full history of one report."""
     return service.get_report(conn, report_id)
+
+
+
+
+@app.post("/reports/{report_id}/versions", status_code=201)
+def create_draft(report_id: int, body: DraftIn,
+                 user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
+    """Create a new draft version of a report."""
+    return service.create_draft(conn, user_id, report_id, body.content)
+
+
+@app.patch("/versions/{version_id}")
+def edit_draft(version_id: int, body: DraftIn,
+               user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
+    """Change the text of a draft."""
+    return service.edit_draft(conn, user_id, version_id, body.content)

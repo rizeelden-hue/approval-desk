@@ -13,7 +13,7 @@ Built with Python, FastAPI and SQLite. Part of a take-home case study.
 ## Setup (about 2 minutes)
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/rizeelden-hue/approval-desk.git
 cd approval-desk
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate

@@ -57,3 +57,11 @@ def edit_draft(version_id: int, body: DraftIn,
                user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
     """Change the text of a draft."""
     return service.edit_draft(conn, user_id, version_id, body.content)
+
+
+
+@app.post("/versions/{version_id}/submit")
+def submit_version(version_id: int,
+                   user_id: int = Header(..., alias="X-User-Id"), conn=Depends(get_conn)):
+    """Send a draft into approval at stage 1."""
+    return service.submit_version(conn, user_id, version_id)

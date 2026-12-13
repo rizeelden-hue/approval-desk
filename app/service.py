@@ -89,6 +89,20 @@ def clean_text(text):
     return text or None
 
 
+def copy_path_to_version(conn, version_id):
+    """Rule 4: freeze the client's current path onto a submitted version."""
+    conn.execute(
+        """
+        INSERT INTO version_stages (version_id, position, name, approver_id, allows_early_return)
+        SELECT v.id, ps.position, ps.name, ps.approver_id, ps.allows_early_return
+        FROM versions v
+        JOIN reports r      ON r.id = v.report_id
+        JOIN path_stages ps ON ps.client_id = r.client_id
+        WHERE v.id = ?
+        """,
+        (version_id,),
+    )
+
 def version_summary(conn, version_id):
     v = get_version(conn, version_id)
     return {
@@ -249,4 +263,50 @@ def edit_draft(conn, user_id, version_id, content):
             # Rule 3: submitted and approved versions are locked.
             raise Conflict(f"Version is {version['status']}; only drafts can be edited")
         conn.execute("UPDATE versions SET content = ? WHERE id = ?", (content, version_id))
+    return version_summary(conn, version_id)
+
+
+
+
+# ---------- Submitting ----------
+
+def submit_version(conn, user_id, version_id):
+    """The author sends a draft into approval, starting at stage 1."""
+    with write_transaction(conn):
+        get_user(conn, user_id)
+        version = get_version(conn, version_id)
+        if version["author_id"] != user_id:
+            raise Forbidden("Only the author can submit this version")
+        if version["status"] != "draft":
+            raise Conflict(f"Version is {version['status']}; only drafts can be submitted")
+
+        path = conn.execute(
+            "SELECT position, approver_id FROM path_stages WHERE client_id = ?",
+            (version["client_id"],),
+        ).fetchall()
+        if not path:
+            raise Conflict("This client has no approval path")
+        # Decision: refuse up front if the author would have to approve their own work (rule 7).
+        for stage in path:
+            if stage["approver_id"] == user_id:
+                raise Conflict(
+                    f"The author is the approver of stage {stage['position']}; "
+                    "an admin must change the approval path before this version can be submitted"
+                )
+
+        timestamp = now()
+        # Rule 5: an earlier version still in approval becomes Superseded.
+        conn.execute(
+            """
+            UPDATE versions SET status = 'superseded', closed_at = ?
+            WHERE report_id = ? AND status = 'in_approval'
+            """,
+            (timestamp, version["report_id"]),
+        )
+        conn.execute(
+            "UPDATE versions SET status = 'in_approval', submitted_at = ? WHERE id = ?",
+            (timestamp, version_id),
+        )
+        # Rule 4: freeze the path as it is right now.
+        copy_path_to_version(conn, version_id)
     return version_summary(conn, version_id)

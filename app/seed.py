@@ -4,6 +4,7 @@ Run from the project folder with:   python -m app.seed
 WARNING: this deletes the existing database first, so you always start clean.
 """
 from app.db import DB_PATH, connect, create_tables
+from app.service import copy_path_to_version
 
 # Fixed timestamps (UTC) so the seed data is identical every time.
 T1 = "2026-11-01T09:00:00+00:00"
@@ -60,19 +61,7 @@ DECISIONS = [
 ]
 
 
-def copy_path_to_version(conn, version_id):
-    """Rule 4: freeze the client's current path onto a submitted version."""
-    conn.execute(
-        """
-        INSERT INTO version_stages (version_id, position, name, approver_id, allows_early_return)
-        SELECT v.id, ps.position, ps.name, ps.approver_id, ps.allows_early_return
-        FROM versions v
-        JOIN reports r      ON r.id = v.report_id
-        JOIN path_stages ps ON ps.client_id = r.client_id
-        WHERE v.id = ?
-        """,
-        (version_id,),
-    )
+
 
 
 def seed(conn):
